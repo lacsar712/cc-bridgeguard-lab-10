@@ -1,49 +1,72 @@
 const BGDashboardView = {
   props: ["refreshKey"],
   data() {
-    return { summary: null, rows: [], error: '', note: '', filter: '' };
+    return { summary: null, error: "", filter: "" };
   },
   computed: {
-    filtered() {
-      if (!this.filter) return this.rows;
-      const f = this.filter.toLowerCase();
-      return this.rows.filter(r => JSON.stringify(r).toLowerCase().includes(f));
+    cards() {
+      const s = this.summary || {};
+      return [
+        { label: "公链", value: s.chains ?? "—" },
+        { label: "跨链桥", value: s.bridges ?? "—" },
+        { label: "锁定意图", value: s.lock_intents ?? "—" },
+        { label: "封存见证", value: s.sealed_witnesses ?? "—" },
+        { label: "正式凭证", value: s.official_vouchers ?? "—" },
+        { label: "赎回已入账", value: s.posted_redeems ?? "—" },
+        { label: "影子赎回（分列）", value: s.shadow_redeems ?? "—" },
+        { label: "待归类草案", value: s.reconcile_pending_drafts ?? "—" },
+      ];
+    },
+    mirage() {
+      const s = this.summary || {};
+      return (s.reconcile_mirage ?? 0) > 0;
     },
   },
   template: `
     <section class="panel bridge-panel">
       <header class="panel-head">
-        <h2>总览</h2>
-        <p class="hint">跨链桥铸赎守卫 · 总览视图</p>
-        <input class="filter" v-model="filter" placeholder="筛选关键字…" />
+        <h2>运行总览</h2>
+        <p class="hint">映证：已入账只含正式赎回，影子赎回单列联剔</p>
       </header>
-      
+
       <details class="help-block">
-        <summary>守卫台说明 · 总览</summary>
-        <p>本页用于观测跨链铸赎守卫台中的总览数据。正式铸造凭证须先封存见证；赎回册回写须已开挑战期锁；原链释放在挑战满期且赎回册入账后方可执行。</p>
-        <p>影子草案路径仅供题面 H3 切口预留，不计入正式账口径。</p>
+        <summary>守卫口径说明</summary>
+        <p>正式铸造凭证须先封存见证；赎回册回写须已开挑战期锁；原链释放在挑战满期且赎回册入账后方可执行。</p>
+        <p>对账不得把影子赎回计入已入账；影子赎只落分类草案簿，归类确认后原子替换。</p>
         <ul>
           <li>域：其它垂类行业 / web3 跨链桥资产铸赎</li>
-          <li>写路径互斥：正式拒写 vs 影子升正（须择一）</li>
+          <li>已入账列 = posted + 正式凭证；影子单列</li>
           <li>空桩：终局性预言机桥、合规筛查桥返回 501</li>
         </ul>
       </details>
+
       <p v-if="error" class="err">{{ error }}</p>
-      
-        <div class="stat"><span>公链</span><b>{{ summary.chains }}</b></div>
-        <div class="stat"><span>跨链桥</span><b>{{ summary.bridges }}</b></div>
-        <div class="stat"><span>锁定意图</span><b>{{ summary.lock_intents }}</b></div>
-        <div class="stat"><span>封存见证</span><b>{{ summary.sealed_witnesses }}</b></div>
-        <div class="stat"><span>正式凭证</span><b>{{ summary.official_vouchers }}</b></div>
-        <div class="stat"><span>赎回入账</span><b>{{ summary.posted_redeems }}</b></div>
+      <p v-if="mirage" class="badge stub">对账存在未叠绿跑批：影子未归类，禁叠绿已入账</p>
+
+      <div class="stat-grid">
+        <div class="stat" v-for="c in cards" :key="c.label">
+          <span>{{ c.label }}</span>
+          <b>{{ c.value }}</b>
+        </div>
+      </div>
     </section>
   `,
-      async mounted() { await this.load(); },
-      watch: { refreshKey() { this.load(); } },
-      methods: {
-        async load() {
-          try { this.summary = await BridgeAPI.dashboard(); }
-          catch (e) { this.error = e.message; }
-        },
-      },
+  async mounted() {
+    await this.load();
+  },
+  watch: {
+    refreshKey() {
+      this.load();
+    },
+  },
+  methods: {
+    async load() {
+      try {
+        this.summary = await BridgeAPI.dashboard();
+        this.error = "";
+      } catch (e) {
+        this.error = e.message;
+      }
+    },
+  },
 };

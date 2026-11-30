@@ -1,0 +1,15 @@
+[
+  {
+    "run_code": "RC-8001",
+    "bridge_id": 1,
+    "status": "done",
+    "mismatch_count": 0,
+    "started_at": 1732803500.0,
+    "finished_at": 1732803510.0,
+    "note": "基线对账（已入账仅正式）",
+    "posted_redeem_rows": 1,
+    "shadow_redeem_rows": 0,
+    "cumulative": 1500000000000000000,
+    "green": 1
+  }
+]

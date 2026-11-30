@@ -180,8 +180,33 @@ CREATE TABLE IF NOT EXISTS reconcile_runs(
   mismatch_count INTEGER NOT NULL DEFAULT 0,
   started_at REAL NOT NULL,
   finished_at REAL,
-  note TEXT NOT NULL DEFAULT ''
+  note TEXT NOT NULL DEFAULT '',
+  posted_redeem_rows INTEGER NOT NULL DEFAULT 0,
+  shadow_redeem_rows INTEGER NOT NULL DEFAULT 0,
+  cumulative INTEGER NOT NULL DEFAULT 0,
+  green INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS reconcile_class_drafts(
+  id INTEGER PRIMARY KEY,
+  book_id INTEGER UNIQUE NOT NULL REFERENCES redeem_books(id),
+  bridge_id INTEGER NOT NULL REFERENCES bridges(id),
+  intent_id INTEGER NOT NULL REFERENCES lock_intents(id),
+  status TEXT NOT NULL,
+  classify_as TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  classified_at REAL,
+  classified_by TEXT
+);
+CREATE TABLE IF NOT EXISTS shift_book(
+  id INTEGER PRIMARY KEY,
+  shift_code TEXT UNIQUE NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_official_voucher
+  ON mint_vouchers(intent_id) WHERE voucher_kind='official' AND status='active';
 CREATE TABLE IF NOT EXISTS sessions(
   token TEXT PRIMARY KEY,
   username TEXT NOT NULL,
@@ -409,12 +434,103 @@ def seed(conn: sqlite3.Connection) -> None:
                 t(row.get("created_at", anchor)),
             ),
         )
+    for row in _load_json("reconcile_runs.json"):
+        conn.execute(
+            "INSERT INTO reconcile_runs(run_code,bridge_id,status,mismatch_count,started_at,finished_at,note,"
+            "posted_redeem_rows,shadow_redeem_rows,cumulative,green) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["run_code"],
+                row["bridge_id"],
+                row["status"],
+                row.get("mismatch_count", 0),
+                t(row.get("started_at", anchor)),
+                t(row.get("finished_at")),
+                row.get("note", ""),
+                row.get("posted_redeem_rows", 0),
+                row.get("shadow_redeem_rows", 0),
+                row.get("cumulative", 0),
+                row.get("green", 0),
+            ),
+        )
+    for row in _load_json("reconcile_class_drafts.json"):
+        conn.execute(
+            "INSERT INTO reconcile_class_drafts(book_id,bridge_id,intent_id,status,classify_as,created_at,"
+            "classified_at,classified_by) VALUES(?,?,?,?,?,?,?,?)",
+            (
+                row["book_id"],
+                row["bridge_id"],
+                row["intent_id"],
+                row["status"],
+                row.get("classify_as", ""),
+                t(row.get("created_at", anchor)),
+                t(row.get("classified_at")),
+                row.get("classified_by"),
+            ),
+        )
+    for row in _load_json("shift_book.json"):
+        conn.execute(
+            "INSERT INTO shift_book(shift_code,action,detail,actor,created_at) VALUES(?,?,?,?,?)",
+            (
+                row["shift_code"],
+                row["action"],
+                row["detail"],
+                row["actor"],
+                t(row.get("created_at", anchor)),
+            ),
+        )
+    conn.commit()
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
+SHIFT_RULES = (
+    (
+        "SHB-RULE-0001",
+        "对账赎类口径",
+        "对账不得把影子赎回计入已入账；影子赎只落分类草案簿，归类确认后原子替换",
+    ),
+    (
+        "SHB-RULE-0002",
+        "铸赎当班册",
+        "对账拒写须留赎类分列对照；跑批页禁止叠绿已入账；邻题日切放行词拒入册",
+    ),
+)
+
+
+def _seed_shift_rules(conn: sqlite3.Connection) -> None:
+    now = time.time()
+    for code, action, detail in SHIFT_RULES:
+        conn.execute(
+            "INSERT OR IGNORE INTO shift_book(shift_code,action,detail,actor,created_at)"
+            " VALUES(?,?,?,?,?)",
+            (code, action, detail, "system", now),
+        )
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    for column, decl in (
+        ("posted_redeem_rows", "INTEGER NOT NULL DEFAULT 0"),
+        ("shadow_redeem_rows", "INTEGER NOT NULL DEFAULT 0"),
+        ("cumulative", "INTEGER NOT NULL DEFAULT 0"),
+        ("green", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        _ensure_column(conn, "reconcile_runs", column, decl)
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_official_voucher "
+        "ON mint_vouchers(intent_id) WHERE voucher_kind='official' AND status='active'"
+    )
+    _seed_shift_rules(conn)
     conn.commit()
 
 
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        migrate(conn)
         seed(conn)
 
 

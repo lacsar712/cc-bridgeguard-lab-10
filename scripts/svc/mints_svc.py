@@ -54,6 +54,12 @@ def mint_official(body: MintBody, user=Depends(require_roles("operator", "admin"
         intent = conn.execute("SELECT * FROM lock_intents WHERE id=?", (body.intent_id,)).fetchone()
         if not intent or intent["status"] not in ("locked", "minting"):
             raise HTTPException(409, "锁定意图状态不允许铸造")
+        dup = conn.execute(
+            "SELECT id FROM mint_vouchers WHERE intent_id=? AND voucher_kind='official' AND status='active'",
+            (body.intent_id,),
+        ).fetchone()
+        if dup:
+            raise HTTPException(409, "该意图已有有效正式凭证，双铸互斥")
         cur = conn.execute(
             "INSERT INTO mint_vouchers(voucher_code,intent_id,attestation_id,voucher_kind,status,dst_chain_id,"
             "minted_amount,minted_at,minted_by,note) VALUES(?,?,?,?,?,?,?,?,?,?)",

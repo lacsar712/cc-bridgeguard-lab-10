@@ -33,6 +33,38 @@ def list_bridges(user=Depends(current_user)):
         )
 
 
+@router.get("/{bridge_id}/reconcile-guard")
+def reconcile_guard(bridge_id: int, user=Depends(current_user)):
+    """跨链桥控页：只读对账赎类分栏，影子赎禁入已入账列。"""
+    with connect() as conn:
+        bridge = conn.execute("SELECT * FROM bridges WHERE id=?", (bridge_id,)).fetchone()
+        if not bridge:
+            raise HTTPException(404, "桥不存在")
+        rows = rows_to_list(
+            conn.execute(
+                "SELECT rb.id, rb.book_code, rb.status, rb.redeem_amount, mv.voucher_kind "
+                "FROM redeem_books rb "
+                "JOIN lock_intents li ON li.id=rb.intent_id "
+                "JOIN mint_vouchers mv ON mv.id=rb.mint_voucher_id "
+                "WHERE li.bridge_id=? ORDER BY rb.id",
+                (bridge_id,),
+            ).fetchall()
+        )
+    posted = [
+        r for r in rows if r["status"] == "posted" and r["voucher_kind"] == "official"
+    ]
+    shadow = [r for r in rows if r["status"] == "draft"]
+    return {
+        "bridge_id": bridge_id,
+        "bridge_code": bridge["bridge_code"],
+        "posted_rows": posted,
+        "shadow_rows": shadow,
+        "posted_redeem_rows": len(posted),
+        "shadow_redeem_rows": len(shadow),
+        "shadow_excluded_from_posted": True,
+    }
+
+
 @router.post("")
 def create_bridge(body: BridgeBody, user=Depends(require_roles("admin"))):
     with connect() as conn:

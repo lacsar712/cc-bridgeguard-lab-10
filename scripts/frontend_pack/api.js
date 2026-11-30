@@ -12,8 +12,11 @@ window.BridgeAPI = (function () {
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) { data = { raw: text }; }
     if (!res.ok) {
-      const err = new Error((data && data.detail) || res.statusText);
+      const detail = data && data.detail;
+      const msg = typeof detail === 'string' ? detail : (detail && detail.error) || res.statusText;
+      const err = new Error(msg);
       err.status = res.status;
+      err.detail = detail;
       throw err;
     }
     return data;
@@ -38,6 +41,13 @@ dashboard: () => req('/api/dashboard'),
     list_releases: () => req('/api/xchain/origin-releases'),
     list_relayers: () => req('/api/xchain/relayers'),
     list_reconcile: () => req('/api/xchain/reconcile/runs'),
+    reconcile_ledger: (bridgeId) => req('/api/xchain/reconcile/ledger?bridge_id=' + bridgeId),
+    reconcile_class_drafts: (bridgeId) => req('/api/xchain/reconcile/class-drafts?bridge_id=' + bridgeId),
+    classify_reconcile_draft: (id, payload) => req('/api/xchain/reconcile/class-drafts/' + id + '/classify', { method: 'POST', body: JSON.stringify(payload) }),
+    run_reconcile: (payload) => req('/api/xchain/reconcile/runs', { method: 'POST', body: JSON.stringify(payload) }),
+    shift_book: () => req('/api/audit/shift-book'),
+    bridge_reconcile_guard: (bridgeId) => req('/api/xchain/bridges/' + bridgeId + '/reconcile-guard'),
+
     list_risk: () => req('/api/xchain/risk/flags'),
     list_locks: () => req('/api/locks'),
     list_audit: () => req('/api/audit'),

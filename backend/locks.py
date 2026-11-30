@@ -34,11 +34,31 @@ def _holder(conn, resource_key: str) -> str | None:
     return row["holder"] if row else None
 
 
-def try_acquire(conn, resource_key: str, holder: str, reason: str = "") -> bool:
+def try_acquire(
+    conn,
+    resource_key: str,
+    holder: str,
+    reason: str = "",
+    *,
+    commit: bool = False,
+    placeholder: bool = True,
+) -> bool:
+    """原子争取资源位。返回是否由调用方持有。
+
+    BEGIN IMMEDIATE 串行化持有者判定与占位写入，避免双抢无锁双成。
+    commit=True 时单请求路径立即提交成功占位；失败落「争用占位」后同样提交。
+    """
+    conn.execute("BEGIN IMMEDIATE")
     existing = _holder(conn, resource_key)
     if existing and existing != holder:
+        if placeholder:
+            _contended(conn, resource_key, holder, existing, reason)
+        if commit:
+            conn.commit()
         return False
     if existing:
+        if commit:
+            conn.commit()
         return True
     code = f"LK-{int(time.time() * 1000) % 10_000_000:07d}-{os.urandom(2).hex()}"
     conn.execute(
@@ -46,7 +66,24 @@ def try_acquire(conn, resource_key: str, holder: str, reason: str = "") -> bool:
         "VALUES(?,?,?,?,?,?)",
         (code, resource_key, holder, "acquire", reason, time.time()),
     )
+    if commit:
+        conn.commit()
     return True
+
+
+def _contended(conn, resource_key: str, holder: str, existing: str, reason: str) -> None:
+    """互斥落败只写争用占位，不占正式桥锁、不覆盖持有者。"""
+    code = f"LKC-{int(time.time() * 1000) % 10_000_000:07d}-{os.urandom(2).hex()}"
+    conn.execute(
+        "INSERT INTO lock_events(code,resource_key,holder,action,reason,created_at) "
+        "VALUES(?,?,?,?,?,?)",
+        (code, resource_key, holder, "contended", f"{existing}|{reason}", time.time()),
+    )
+
+
+def record_contended(conn, resource_key: str, holder: str, reason: str = "") -> None:
+    existing = _holder(conn, resource_key) or "未知"
+    _contended(conn, resource_key, holder, existing, reason)
 
 
 def release(conn, resource_key: str, holder: str | None = None) -> None:
@@ -88,7 +125,7 @@ def list_active(user=Depends(current_user)):
 @router.post("/acquire")
 def acquire_lock(body: LockBody, user=Depends(require_roles("operator", "admin"))):
     with connect() as conn:
-        ok = try_acquire(conn, body.resource_key, user["username"], body.reason)
+        ok = try_acquire(conn, body.resource_key, user["username"], body.reason, commit=True)
         if not ok:
             row = conn.execute(
                 """

@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth import current_user, require_roles
-from db import connect, row_to_dict, rows_to_list
+from db import audit, connect, row_to_dict, rows_to_list
+from locks import _holder, record_contended
 
 router = APIRouter(prefix="/api/xchain/relayers", tags=["relayers"])
 
@@ -37,5 +38,14 @@ def heartbeat(body: HeartbeatBody, user=Depends(require_roles("operator", "admin
             "UPDATE relayers SET status=?, last_heartbeat=? WHERE id=?",
             (body.status, time.time(), body.relayer_id),
         )
+        # 中继判口径：对账赎类互斥占用时，中继只登记争用占位，不共振正式赎类。
+        contended = False
+        holder = _holder(conn, "对账赎类互斥")
+        if body.status == "degraded" and holder:
+            record_contended(conn, "对账赎类互斥", f"relayer:{body.relayer_id}", "中继判口径")
+            audit(conn, user["username"], "relayer.contended", row["relayer_code"], "对账赎类互斥占用")
+            contended = True
         conn.commit()
-        return row_to_dict(conn.execute("SELECT * FROM relayers WHERE id=?", (body.relayer_id,)).fetchone())
+        out = row_to_dict(conn.execute("SELECT * FROM relayers WHERE id=?", (body.relayer_id,)).fetchone())
+        out["reconcile_contended"] = contended
+        return out

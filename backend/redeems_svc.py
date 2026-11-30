@@ -73,9 +73,15 @@ def post_redeem_book(body: RedeemBody, user=Depends(require_roles("operator", "a
 
 @router.post("/shadow")
 def shadow_redeem(body: RedeemBody, user=Depends(require_roles("operator", "admin"))):
+    """影子赎只落分类草案簿，不计入正式已入账；归类确认后才原子替换升正。"""
     with connect() as conn:
         if conn.execute("SELECT id FROM redeem_books WHERE book_code=?", (body.book_code,)).fetchone():
             raise HTTPException(409, "册号重复")
+        intent = conn.execute(
+            "SELECT * FROM lock_intents WHERE id=?", (body.intent_id,)
+        ).fetchone()
+        if not intent:
+            raise HTTPException(404, "锁定意图不存在")
         cur = conn.execute(
             "INSERT INTO redeem_books(book_code,intent_id,challenge_lock_id,mint_voucher_id,status,redeem_amount,"
             "posted_at,posted_by,note) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -91,5 +97,12 @@ def shadow_redeem(body: RedeemBody, user=Depends(require_roles("operator", "admi
                 body.note,
             ),
         )
+        book_id = cur.lastrowid
+        conn.execute(
+            "INSERT OR IGNORE INTO reconcile_class_drafts(book_id,bridge_id,intent_id,status,created_at)"
+            " VALUES(?,?,?,'pending',?)",
+            (book_id, intent["bridge_id"], body.intent_id, time.time()),
+        )
+        audit(conn, user["username"], "redeem.shadow", body.book_code, "分类草案簿（不入已入账）")
         conn.commit()
-        return row_to_dict(conn.execute("SELECT * FROM redeem_books WHERE id=?", (cur.lastrowid,)).fetchone())
+        return row_to_dict(conn.execute("SELECT * FROM redeem_books WHERE id=?", (book_id,)).fetchone())

@@ -69,6 +69,31 @@ def get_intent(intent_id: int, user=Depends(current_user)):
         return row_to_dict(row)
 
 
+@router.get("/{intent_id}/guard-summary")
+def guard_summary(intent_id: int, user=Depends(current_user)):
+    """锁额只读：锁定金额一经登记即不可改，仅汇总展示。"""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM lock_intents WHERE id=?", (intent_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "意图不存在")
+        return {
+            "intent_id": intent_id,
+            "intent_code": row["intent_code"],
+            "status": row["status"],
+            "locked_amount_wei": row["amount_wei"],
+            "locked_amount_readonly": True,
+        }
+
+
+@router.put("/{intent_id}/amount")
+def reject_amount_edit(intent_id: int, user=Depends(require_roles("operator", "admin"))):
+    """锁额只读 — 明确以 405 拒写，禁借锁额篡改对账赎类。"""
+    with connect() as conn:
+        if not conn.execute("SELECT id FROM lock_intents WHERE id=?", (intent_id,)).fetchone():
+            raise HTTPException(404, "意图不存在")
+    raise HTTPException(405, "锁额只读：锁定金额登记后不可改写")
+
+
 @router.post("/{intent_id}/lock")
 def lock_on_origin(intent_id: int, user=Depends(require_roles("operator", "admin"))):
     with connect() as conn:
